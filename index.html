@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>My Computer</title>
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" href="/icon.png">
+<style>
+  html,body{margin:0;padding:0;background:#111;overflow:hidden;height:100%;touch-action:none;}
+  #screen{width:100%;height:100vh;object-fit:contain;display:block;background:#000;cursor:none;}
+  #login{position:fixed;inset:0;background:#111;color:#fff;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;font-family:sans-serif;gap:12px;z-index:10;}
+  #login input{padding:10px;font-size:16px;border-radius:6px;border:none;width:220px;}
+  #login button{padding:10px 20px;font-size:16px;border-radius:6px;border:none;background:#2d7ef7;color:#fff;}
+  #status{position:fixed;top:6px;left:6px;color:#0f0;font-family:monospace;font-size:12px;background:#0008;padding:2px 6px;border-radius:4px;z-index:5;}
+</style>
+</head>
+<body>
+<div id="login">
+  <h2>My Computer</h2>
+  <input id="pwd" type="password" placeholder="Mot de passe">
+  <button onclick="doAuth()">Connexion</button>
+  <div id="err" style="color:#f66"></div>
+</div>
+<div id="status">déconnecté</div>
+<img id="screen" src="" draggable="false">
+
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>
+const img = document.getElementById('screen');
+const statusEl = document.getElementById('status');
+let remoteW = 1920, remoteH = 1080;
+let socket;
+
+fetch('/screen-size').then(r=>r.json()).then(d=>{remoteW=d.width;remoteH=d.height;});
+img.src = '/stream';
+
+function doAuth(){
+  const pwd = document.getElementById('pwd').value;
+  socket = io();
+  socket.on('connect', ()=>{ socket.emit('auth', {password: pwd}); });
+  socket.on('auth_ok', ()=>{
+    document.getElementById('login').style.display='none';
+    statusEl.textContent='connecté';
+    setupControls();
+  });
+  socket.on('auth_fail', ()=>{
+    document.getElementById('err').textContent='Mot de passe incorrect';
+  });
+  socket.on('disconnect', ()=>{ statusEl.textContent='déconnecté'; });
+}
+
+function toRemoteCoords(clientX, clientY){
+  const rect = img.getBoundingClientRect();
+  const x = Math.round((clientX - rect.left) / rect.width * remoteW);
+  const y = Math.round((clientY - rect.top) / rect.height * remoteH);
+  return {x, y};
+}
+
+function setupControls(){
+  let dragging = false;
+
+  img.addEventListener('mousemove', e=>{
+    const {x,y} = toRemoteCoords(e.clientX, e.clientY);
+    socket.emit('mouse_move', {x, y});
+  });
+
+  img.addEventListener('mousedown', e=>{
+    dragging = true;
+    const btn = e.button===2?'right':(e.button===1?'middle':'left');
+    socket.emit('mouse_down', {button: btn});
+  });
+
+  window.addEventListener('mouseup', e=>{
+    if(!dragging) return;
+    dragging = false;
+    const btn = e.button===2?'right':(e.button===1?'middle':'left');
+    socket.emit('mouse_up', {button: btn});
+  });
+
+  img.addEventListener('contextmenu', e=> e.preventDefault());
+
+  img.addEventListener('wheel', e=>{
+    socket.emit('scroll', {amount: -Math.sign(e.deltaY)*3});
+    e.preventDefault();
+  }, {passive:false});
+
+  // Clavier physique Bluetooth branché sur la tablette
+  window.addEventListener('keydown', e=>{
+    e.preventDefault();
+    sendKey(e, 'down');
+  });
+  window.addEventListener('keyup', e=>{
+    e.preventDefault();
+    sendKey(e, 'up');
+  });
+
+  // Support tactile basique (si jamais tu touches l'écran directement)
+  img.addEventListener('touchmove', e=>{
+    const t = e.touches[0];
+    const {x,y} = toRemoteCoords(t.clientX, t.clientY);
+    socket.emit('mouse_move', {x, y});
+    e.preventDefault();
+  }, {passive:false});
+
+  img.addEventListener('touchend', e=>{
+    socket.emit('mouse_click', {button:'left'});
+    e.preventDefault();
+  }, {passive:false});
+}
+
+const KEY_MAP = {
+  ' ': 'space', 'Enter':'enter', 'Backspace':'backspace', 'Tab':'tab',
+  'Escape':'esc', 'ArrowUp':'up', 'ArrowDown':'down', 'ArrowLeft':'left',
+  'ArrowRight':'right', 'Shift':'shift', 'Control':'ctrl', 'Alt':'alt',
+  'Meta':'win', 'Delete':'delete', 'Home':'home', 'End':'end',
+  'PageUp':'pageup', 'PageDown':'pagedown', 'CapsLock':'capslock'
+};
+
+function sendKey(e, action){
+  let key = KEY_MAP[e.key] || e.key;
+  if (key.length === 1) key = key.toLowerCase();
+  socket.emit('key', {key, action});
+}
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
